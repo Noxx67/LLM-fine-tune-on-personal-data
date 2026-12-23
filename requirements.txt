@@ -12,7 +12,10 @@ click==8.4.2
 colorama==0.4.6
 datasets==5.0.1
 dill==0.4.1
+einops==0.8.2
 filelock==3.32.3
+fla-core==0.6.2
+flash-linear-attention==0.6.2
 frozenlist==1.8.0
 fsspec==2026.6.0
 h11==0.16.0
@@ -52,6 +55,7 @@ tokenizers==0.22.2
 torch==2.13.0
 tqdm==4.70.0
 transformers==5.15.0
+triton-windows==3.9.0.post30; sys_platform == "win32"
 trl==1.10.0
 typer==0.27.1
 typing_extensions==4.16.0

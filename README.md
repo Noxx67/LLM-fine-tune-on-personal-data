@@ -35,6 +35,22 @@ To train the model:
 5. Run `python test.py` to chat with the adapter using the same chat template and system prompt as training.
 6. If you need it to be merged, run `python merge.py` and you'll get a final `merged_model/` folder ready to use. `python bullshit.py "message"` talks to it once it's served by llama.cpp.
 
+### Faster: the Unsloth pipeline
+
+Unsloth runs in its own environment (see `requirements-unsloth.txt`) and is the fastest option on a 6 GB card. Measured on an RTX 3060 Laptop (QLoRA Qwen3.5-2B, same data, batch of 16):
+
+| Script | Speed | Peak VRAM | 2 epochs |
+|---|---|---|---|
+| `train_unsloth.py` (batch 16) | 11.7 samples/s | ~4.5 GB | ~6 min |
+| `train.py` with flash-linear-attention (batch 4 x 4) | 4.75 samples/s | ~5.5 GB | ~15 min |
+| `train.py` without it | 1.55 samples/s | ~5.5 GB | ~46 min |
+
+1. `.\.venv-unsloth\Scripts\python.exe train_unsloth.py`: adapter goes to `qwen3_5_finetuned<VERSION>_unsloth/`.
+2. `.\.venv-unsloth\Scripts\python.exe test_unsloth.py`: chat with it.
+3. `.\.venv-unsloth\Scripts\python.exe merge_unsloth.py`: full 16-bit model (vision encoder included) in `merged_model<VERSION>_unsloth/`, ready for llama.cpp's `convert_hf_to_gguf.py`.
+
+`UNSLOTH_LOAD_IN_4BIT` in `config.py` switches between QLoRA and bf16 LoRA. Unsloth's Qwen3.5 guide recommends bf16, but it's untested here for 6 GB.
+
 Note: `mean_token_accuracy` in the training logs is only over your replies now. Around 0.4–0.6 is normal for texting; 1.0 means something is being memorized.
 
 ---

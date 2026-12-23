@@ -12,6 +12,13 @@ DATASET_PATH = f"./dataset/train_data{VERSION}.jsonl"
 ADAPTER_DIR = f"./qwen3_5_finetuned{VERSION}"
 MERGED_DIR = "./merged_model"
 
+# Unsloth pipeline (train_unsloth.py -> test_unsloth.py -> merge_unsloth.py)
+UNSLOTH_ADAPTER_DIR = f"./qwen3_5_finetuned{VERSION}_unsloth"
+UNSLOTH_MERGED_DIR = f"./merged_model{VERSION}_unsloth"  # full model incl. vision encoder
+# Unsloth's Qwen3.5 guide advises against QLoRA (4-bit) for this model family
+# ("higher than normal quantization differences"); False = bf16 LoRA.
+UNSLOTH_LOAD_IN_4BIT = True
+
 MY_NAME = "Nox"  # your sender_name in the Instagram export
 MAX_LENGTH = 512  # tokens per training sample (system prompt included)
 

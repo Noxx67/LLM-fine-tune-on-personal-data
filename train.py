@@ -50,7 +50,12 @@ def add_generation_tags(template: str) -> str:
     return template.replace(tool_branch, "{%- endgeneration %}\n    " + tool_branch)
 
 
-def main():
+def main(dataset_path=DATASET_PATH, save=True, upcast_to_fp32=True, **overrides):
+    """Train the adapter. Keyword overrides replace SFTConfig settings (used for benchmarks).
+
+    upcast_to_fp32: peft's prepare_model_for_kbit_training casts every non-quantized
+    weight to float32, including the 248k-token embedding (~2 GB on a 6 GB card).
+    """
     # 1. Quantization Setup
     bnb_config = BitsAndBytesConfig(
         load_in_4bit=True,
@@ -74,62 +79,17 @@ def main():
     original_chat_template = tokenizer.chat_template
     tokenizer.chat_template = add_generation_tags(original_chat_template)
 
-    model =AutoModelForCausalLM.from_pretrained(
-        MODEL_PATH,
-        quantization_config=bnb_config,
-        torch_dtype=torch.bfloat16,
-        attn_implementation="sdpa",
-        device_map="auto",
-        trust_remote_code=True,
-    )
-
-    if not hasattr(model.config, "is_vlm"):
-        model.config.is_vlm = False
-
-    model = prepare_model_for_kbit_training(model)
-
-    # 3. LoRA Setup
-    peft_config = LoraConfig(
-        r=8,
-        lora_alpha=16,
-        target_modules=[
-            "q_proj",
-            "k_proj",
-            "v_proj",
-            "o_proj",
-            "gate_proj",
-            "up_proj",
-            "down_proj",
-        ],
-        lora_dropout=0.1,
-        bias="none",
-        task_type="CAUSAL_LM",
-    )
-
-    # 4. Load Dataset
-    raw = load_dataset("json", data_files={"train": DATASET_PATH})["train"]
-
-    # Drop samples longer than MAX_LENGTH instead of letting the trainer cut
-    # them: a cut sample loses the end of the reply and its <|im_end|>, which
-    # teaches the model to never stop (repetition loops).
-    def fits(example):
-        text = tokenizer.apply_chat_template(example["messages"], tokenize=False)
-        n_tokens = len(tokenizer(text, add_special_tokens=False)["input_ids"])
-        return n_tokens <= MAX_LENGTH
-
-    n_before = len(raw)
-    raw = raw.filter(fits)
-    print(f"Kept {len(raw)}/{n_before} samples (dropped {n_before - len(raw)} over {MAX_LENGTH} tokens)")
-
-    # Hold out 5% to measure real overfitting (eval loss going up).
-    split = raw.train_test_split(test_size=0.05, seed=42)
-
-    # 5. Training Configuration
-    sft_config = SFTConfig(
+    # 3. Training Configuration (built first: it decides how the model is prepared)
+    args = dict(
         output_dir=ADAPTER_DIR,
-        per_device_train_batch_size=8,
+        # Benchmarked on the RTX 3060 6 GB: bs 8 x 2 peaks at ~5.9 GB with the CUDA
+        # context (Windows then silently spills into system RAM), so 4 x 4 is the
+        # safe choice: ~5.5 GB, 4.75 samples/s with flash-linear-attention installed
+        # (1.55 without it). train_unsloth.py is still ~2.5x faster (11.7 samples/s).
+        per_device_train_batch_size=4,
         per_device_eval_batch_size=8,
-        gradient_accumulation_steps=2,  # effective batch size = 16
+        gradient_accumulation_steps=4,  # effective batch size = 16
+        train_sampling_strategy="group_by_length",  # less padding: ~16% faster
         learning_rate=1e-4,
         lr_scheduler_type="cosine",
         warmup_steps=10,
@@ -155,6 +115,67 @@ def main():
         remove_unused_columns=False,
         report_to="none",
     )
+    args.update(overrides)
+    sft_config = SFTConfig(**args)
+
+    model = AutoModelForCausalLM.from_pretrained(
+        MODEL_PATH,
+        quantization_config=bnb_config,
+        torch_dtype=torch.bfloat16,
+        attn_implementation="sdpa",
+        device_map="auto",
+        trust_remote_code=True,
+    )
+
+    if not hasattr(model.config, "is_vlm"):
+        model.config.is_vlm = False
+
+    if upcast_to_fp32:
+        model = prepare_model_for_kbit_training(
+            model, use_gradient_checkpointing=sft_config.gradient_checkpointing
+        )
+    else:
+        # Same preparation without casting the bf16 weights to float32
+        for param in model.parameters():
+            param.requires_grad = False
+        if sft_config.gradient_checkpointing:
+            model.enable_input_require_grads()
+
+    # 4. LoRA Setup
+    peft_config = LoraConfig(
+        r=8,
+        lora_alpha=16,
+        target_modules=[
+            "q_proj",
+            "k_proj",
+            "v_proj",
+            "o_proj",
+            "gate_proj",
+            "up_proj",
+            "down_proj",
+        ],
+        lora_dropout=0.1,
+        bias="none",
+        task_type="CAUSAL_LM",
+    )
+
+    # 5. Load Dataset
+    raw = load_dataset("json", data_files={"train": dataset_path})["train"]
+
+    # Drop samples longer than MAX_LENGTH instead of letting the trainer cut
+    # them: a cut sample loses the end of the reply and its <|im_end|>, which
+    # teaches the model to never stop (repetition loops).
+    def fits(example):
+        text = tokenizer.apply_chat_template(example["messages"], tokenize=False)
+        n_tokens = len(tokenizer(text, add_special_tokens=False)["input_ids"])
+        return n_tokens <= MAX_LENGTH
+
+    n_before = len(raw)
+    raw = raw.filter(fits)
+    print(f"Kept {len(raw)}/{n_before} samples (dropped {n_before - len(raw)} over {MAX_LENGTH} tokens)")
+
+    # Hold out 5% to measure real overfitting (eval loss going up).
+    split = raw.train_test_split(test_size=0.05, seed=42)
 
     # 6. Initialize Trainer
     trainer = SFTTrainer(
@@ -170,10 +191,12 @@ def main():
     trainer.train()
 
     # 7. Save (the best epoch by eval loss, thanks to load_best_model_at_end)
-    trainer.model.save_pretrained(ADAPTER_DIR)
-    tokenizer.chat_template = original_chat_template
-    tokenizer.save_pretrained(ADAPTER_DIR)
-    print(f"Model adapters and tokenizer saved to {ADAPTER_DIR}")
+    if save:
+        trainer.model.save_pretrained(sft_config.output_dir)
+        tokenizer.chat_template = original_chat_template
+        tokenizer.save_pretrained(sft_config.output_dir)
+        print(f"Model adapters and tokenizer saved to {sft_config.output_dir}")
+    return trainer
 
 
 if __name__ == "__main__":

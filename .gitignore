@@ -3,10 +3,14 @@
 data/*
 dataset/*
 datafolders/*
-merged_model/*
+merged_model*/
 qwen3_5_finetuned*/
 unsloth_compiled_cache/
 model/*
 *word_counts*.csv
 
 !**/.gitkeep
+__pycache__/
+.venv-unsloth/
+reports/
+research_notes/

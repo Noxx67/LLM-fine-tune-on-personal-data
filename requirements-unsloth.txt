@@ -1,0 +1,15 @@
+# Separate environment for train_unsloth.py / test_unsloth.py / merge_unsloth.py
+# (unsloth pins its own transformers/trl versions, which differ from requirements.txt).
+#   python -m venv .venv-unsloth
+#   .venv-unsloth\Scripts\python -m pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cu130
+#   .venv-unsloth\Scripts\python -m pip install -r requirements-unsloth.txt
+torch==2.13.0
+unsloth==2026.12.15
+unsloth_zoo==2026.12.12
+transformers==5.18.0
+trl==1.20.0
+peft==0.22.0
+bitsandbytes==0.51.0
+datasets==4.8.5
+triton-windows==3.9.0.post30; sys_platform == "win32"
+xformers==0.0.36
