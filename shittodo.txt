@@ -1,0 +1,71 @@
+IMPROVEMENTS (started 2026-12-23, after testing V3 in llama.cpp)
+==================================================================
+Symptoms seen in V3 chats: says it's Qwen / "a large language model" without the system
+prompt, repeats the same line 3-4x in one reply, splits replies into one-word lines
+("im / on / a / meeting"), repeats earlier replies across turns, empty replies,
+invents a life ("meeting in 15 mins"), knows nothing real about me.
+
+[x] = done   [ ] = todo
+
+
+A. INFERENCE (llama.cpp, no retraining)
+---------------------------------------
+[x] model.ini: V3 preset renamed "qwen3.5-2b Geeked V3 unsloth" + Qwen non-thinking sampling
+    (temperature 0.7, top-p 0.8, top-k 20, min-p 0, presence-penalty 1.5). Backup: model.ini.bak
+[x] Paste the training system prompt in the web UI system message, as ONE line, exactly as in config.py
+[ ] Leave web UI sampling settings on default (UI values override model.ini)
+[ ] Restart llama-server after every model.ini edit
+[ ] Delete D:\llama...\LLMs\merged_model\model.safetensors (old Aug V2.65 weights, only skipped
+    because of a stale index file; next conversion could silently pick the wrong weights)
+[ ] Delete LLMs\Qwen3.5-2B-Geeked-V3.gguf (duplicate of the -unsloth one, 3.9 GB)
+[ ] Keep test chats short until training uses longer conversation windows
+
+
+B. DATA (biggest lever)
+-----------------------
+[ ] Add more Instagram chats (V3 = ONE chat with ONE person, ~5k of my replies)
+[ ] Optional: put who I'm texting in the system prompt ("texting with <name>") so tone can vary per person
+[ ] Personality score per chunk, keep only rich chunks:
+      reply length, vocabulary variety, self-disclosure ("i think", "i love", "my ..."),
+      opinions, questions back, my slang/emoji. Or local LLM-as-judge rating 1-5.
+[ ] Low-info replies ("what", "lol", "ok", "idk"): keep them as CONTEXT but don't train on them
+    (per-message "train" flag in the reply-only loss). Cap trained ones at ~5-10% so it still says "what" sometimes.
+[ ] Cap lines per reply (V3 learned to spam one-word lines because consecutive messages are joined with \n)
+[ ] Persona dataset: write a fact sheet about me (likes, hobbies, opinions, background, how I describe myself)
+    -> 200-500 Q&A pairs in my texting style (hand-written or LLM-generated then edited)
+    -> include identity questions ("who are you", "are you an AI") answered as me. Mix in at ~10-20%.
+[ ] Discord DMs (only my messages, no context):
+      - backtranslation: bigger LLM writes the message I was probably replying to, filter bad pairs, train on them
+        (only for longer messages with opinions/stories; skip "lol"/"what")
+      - fact extraction: LLM reads all my Discord messages -> draft of the fact sheet above
+      - runs of consecutive messages = one reply, or style-only use
+      - privacy: decide if Discord messages may go to a cloud LLM or only a local one
+[ ] Longer conversation windows: 10-12 turns per sample instead of 6
+[ ] Get aggregate stats on my replies before choosing thresholds (% "what"-like, length, vocabulary)
+
+
+C. TRAINING
+-----------
+[ ] Train 50/50 with and without the system prompt so the persona survives without it
+[ ] More capacity: LoRA rank 16-32, 3 epochs, watch eval loss (Unsloth = ~6 min per run, cheap to try)
+[ ] Try Qwen3.5-2B-Base instead of the instruct model (no "I'm an AI" habit, weaker instruction following)
+[ ] Try Qwen3.5-4B with Unsloth 4-bit if it fits in 6 GB
+[ ] bf16 LoRA (Unsloth's Qwen3.5 guide advises against QLoRA): UNSLOTH_LOAD_IN_4BIT=False in config.py.
+    Last test crashed at the end + compiled fast path failed in bf16, needs a proper retest.
+[ ] Fixed eval set (~20 prompts: persona questions, casual chat, follow-ups) + repetition score,
+    compare every version on it instead of vibes
+[ ] Script to export the llama.cpp web UI chats (stored in Opera GX IndexedDB) to a readable file per version
+
+
+D. EXPORT / TOOLING
+-------------------
+[x] merge_unsloth.py copies the base tokenizer files (avoids "BPE pre-tokenizer was not recognized")
+[x] flash-linear-attention in .venv (train.py ~3x faster)
+[ ] Re-benchmark Unsloth vs train.py in tokens/s with matched settings (current gap ~2.5x after fla)
+
+
+SUGGESTED ORDER
+---------------
+1. Section A (now)
+2. V4: more chats + personality score + "what" handling + line cap + 50/50 system prompt + rank 16 + eval set
+3. V5: persona Q&A dataset + Discord backtranslation
